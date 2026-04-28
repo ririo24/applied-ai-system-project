@@ -1,10 +1,30 @@
+import os
+from dotenv import load_dotenv
+load_dotenv()
+
 import streamlit as st
 from datetime import date
 import uuid
 import pandas as pd
 from pawpal_system import Owner, Pet, Task
+from ai_assistant import PawPalAI
 
 st.set_page_config(page_title="PawPal+", page_icon="🐾", layout="centered")
+
+# ── Sidebar: Gemini API key ────────────────────────────────────────────────────
+with st.sidebar:
+    st.markdown("### 🤖 AI Settings")
+    _env_key = os.environ.get("GEMINI_API_KEY", "")
+    if _env_key:
+        st.success("API key loaded from environment.")
+        _gemini_key = _env_key
+    else:
+        _gemini_key = st.text_input(
+            "Gemini API Key",
+            type="password",
+            help="Paste your key here, or set GEMINI_API_KEY in your environment.",
+        )
+    st.caption("Used only for the AI Pet Care Assistant section.")
 
 st.title("🐾 PawPal+")
 
@@ -242,3 +262,68 @@ if conflicts:
     )
 else:
     st.success("✅ No conflicts — your schedule is clear!")
+
+st.divider()
+
+# ── SECTION 7: AI Pet Care Assistant ──────────────────────────────────────────
+
+st.subheader("🤖 AI Pet Care Assistant")
+st.caption(
+    "Ask any pet care question. Answers are scored for reliability by a second "
+    "AI pass — low-scoring responses are automatically regenerated before you see them."
+)
+
+if not _gemini_key:
+    st.info("💡 Enter your Gemini API key in the sidebar to enable the AI assistant.")
+else:
+    # Reinitialise when the key changes (e.g. user pastes a new one)
+    if st.session_state.get("_ai_key") != _gemini_key:
+        st.session_state.pawpal_ai = PawPalAI(api_key=_gemini_key)
+        st.session_state._ai_key = _gemini_key
+
+    ai: PawPalAI = st.session_state.pawpal_ai
+
+    with st.form("ai_question_form"):
+        question = st.text_input(
+            "Your question",
+            placeholder="e.g. How often should I walk a 3-year-old Labrador?",
+            max_chars=500,
+        )
+        submitted = st.form_submit_button("🐾 Ask PawPal+ AI")
+
+    if submitted:
+        if not question.strip():
+            st.warning("Please type a question first.")
+        else:
+            with st.spinner("Generating answer and checking reliability…"):
+                today_tasks = owner.scheduler.get_todays_tasks()
+                result = ai.ask(question, pets=owner.pets, tasks=today_tasks)
+
+            if result["error"]:
+                st.error(f"⚠️ {result['error']}")
+            else:
+                # Confidence badge — this is what changes system behaviour based on score
+                conf = result["confidence"]
+                if conf == "high":
+                    st.success("✅ High Confidence (score ≥ 8/10)")
+                elif conf == "moderate":
+                    st.warning(
+                        "⚠️ Moderate Confidence (score 5–7/10) — "
+                        "verify important decisions with your vet."
+                    )
+                else:
+                    st.error(
+                        "🔴 Low Confidence (score < 5/10) — "
+                        "this topic may need professional advice. Please consult a vet."
+                    )
+
+                st.markdown(result["answer"])
+
+                with st.expander("🔍 Reliability Details"):
+                    st.metric("Reliability Score", f"{result['score']} / 10")
+                    st.caption(f"**AI Critique:** {result['critique']}")
+                    if result["regenerated"]:
+                        st.info(
+                            "♻️ The initial response scored below 7/10 and was "
+                            "automatically regenerated using the critique as guidance."
+                        )
